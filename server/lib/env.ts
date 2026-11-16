@@ -35,7 +35,7 @@ export function databaseUrlFrom(e: Record<string, string | undefined>): string |
   return undefined;
 }
 
-export function loadEnv(e: Record<string, string | undefined> = process.env): Env {
+export function loadEnv(e: Record<string, string | undefined> = (globalThis as any).process?.env ?? {}): Env {
   const production = e.NODE_ENV === 'production';
   const databaseUrl = databaseUrlFrom(e);
   if (!databaseUrl) throw new Error('DATABASE_URL is not set (see .env.example)');

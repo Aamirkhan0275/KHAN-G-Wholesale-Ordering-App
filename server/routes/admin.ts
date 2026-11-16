@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import type { AppEnv, Ctx } from '../context.js';
 import { asUser, type Tx } from '../lib/db.js';

@@ -7,6 +7,7 @@ A mobile-first, installable web app (PWA) for **KHAN G**, a wholesale business s
 - **Devices:** phones first; also tablets and Windows laptops. Installable on Android, iPhone/iPad and Windows, plus an **Android APK** ([docs/ANDROID.md](docs/ANDROID.md)).
 - **Responsive:** the browser tests check 9 screen sizes, from 320 px phones through phone landscape and tablets to 1920 px desktops, on every screen.
 
+> **Live:** https://khan-g.pages.dev (Cloudflare Pages + Supabase Edge Function + Supabase Postgres, free plans; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 > Test results: see [TEST_REPORT.md](TEST_REPORT.md).
 
 ---

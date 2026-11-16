@@ -11,3 +11,11 @@ artifacts/
 devbench/takes/out/
 __pycache__/
 dist-android/
+
+# Supabase Edge Function bundle (built by scripts/build-edge.ts)
+supabase/functions/api/khan-g-api.js
+server/generated/
+cloudflare/.wrangler/
+supabase/.temp/
+cloudflare/node_modules/
+cloudflare/wrangler.toml.orig

@@ -30,6 +30,13 @@ interface SessionCtx {
 
 const Ctx = createContext<SessionCtx | null>(null);
 const SESSION_CACHE = 'kg.session.v1';
+const PENDING_PREFS = 'kg.prefs.pending';
+function loadPending(): Record<string, unknown> {
+  try { return JSON.parse(localStorage.getItem(PENDING_PREFS) ?? '{}') ?? {}; } catch { return {}; }
+}
+function savePending(v: Record<string, unknown>) {
+  try { if (Object.keys(v).length) localStorage.setItem(PENDING_PREFS, JSON.stringify(v)); else localStorage.removeItem(PENDING_PREFS); } catch { /* ignore */ }
+}
 function loadCachedSession(): { user: Me; settings: PublicSettings } | null {
   try { return JSON.parse(localStorage.getItem(SESSION_CACHE) ?? 'null'); } catch { return null; }
 }
@@ -57,10 +64,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const r = await api<{ user: Me; settings: PublicSettings }>('/auth/me');
-      setMe(r.user);
+      // A language/theme change made just before a reload may not have reached the server yet:
+      // keep it and send it again instead of letting the older server value win.
+      const pending = loadPending();
+      const user = { ...r.user, ...pending } as Me;
+      if (Object.keys(pending).length) {
+        api('/me/preferences', { method: 'PATCH', body: pending }).then(() => savePending({})).catch(() => undefined);
+      }
+      setMe(user);
       setSettings(r.settings);
-      setLangState(r.user.language);
-      setThemeState(r.user.theme);
+      setLangState(user.language);
+      setThemeState(user.theme);
       saveCachedSession({ user: r.user, settings: r.settings });
     } catch (e) {
       if (e instanceof ApiFailure && e.code === 'network') {
@@ -83,7 +97,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const savePref = useCallback((patch: Record<string, unknown>) => {
     if (!me) return Promise.resolve();
-    return api('/me/preferences', { method: 'PATCH', body: patch }).then(() => undefined).catch(() => undefined);
+    savePending({ ...loadPending(), ...patch });
+    return api('/me/preferences', { method: 'PATCH', body: patch })
+      .then(() => { const p = loadPending(); for (const k of Object.keys(patch)) if (p[k] === patch[k]) delete p[k]; savePending(p); })
+      .catch(() => undefined);
   }, [me]);
 
   const value = useMemo<SessionCtx>(() => ({
@@ -104,6 +121,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
       clearCatalogueCache();
       saveCachedSession(null);
+      savePending({});
       setMe(null);
     },
     refresh,

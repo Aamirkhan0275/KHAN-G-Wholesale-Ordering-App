@@ -29,12 +29,15 @@ export default function AdminOrderDetail() {
     const d: Record<string, Draft> = {};
     for (const i of data.items) d[i.id] = { approved: i.approved_qty === null ? '' : String(i.approved_qty), note: i.customer_note ?? '', price: i.unit_price_snapshot === null ? '' : String(i.unit_price_snapshot) };
     setDrafts(d);
-    setNextStatus('');
   }, [data]);
+
 
   const o = data?.order;
   const locked = o && (LOCKED_STATUSES.includes(o.status) || o.status === 'cancelled');
   const allowed = useMemo(() => (o ? STATUS_TRANSITIONS[o.status as OrderStatus] : []), [o]);
+  // Keep the owner's chosen next status across reloads (e.g. the reload after "Save
+  // availability"); drop it only if it is no longer a valid next step.
+  useEffect(() => { if (nextStatus && !allowed.includes(nextStatus)) setNextStatus(''); }, [allowed, nextStatus]);
 
   if (loading && !data) return <main className="page"><Spinner /></main>;
   if (error) return <main className="page"><ErrorBox error={error} onRetry={reload} /></main>;
@@ -95,7 +98,7 @@ export default function AdminOrderDetail() {
                 <>
                   <input className="input" placeholder={t('ao.statusNote')} value={statusNote} maxLength={300} onChange={(e) => setStatusNote(e.target.value)} />
                   <button className="btn btn-primary" disabled={busy} data-testid="apply-status"
-                    onClick={() => act(() => api(`/admin/orders/${id}/status`, { body: { to: nextStatus, note: statusNote.trim() || null } }), t('common.saved')).then(() => setStatusNote(''))}>
+                    onClick={() => act(() => api(`/admin/orders/${id}/status`, { body: { to: nextStatus, note: statusNote.trim() || null } }), t('common.saved')).then(() => { setStatusNote(''); setNextStatus(''); })}>
                     {t('common.apply')}
                   </button>
                 </>

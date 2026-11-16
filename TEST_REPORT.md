@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Date** | 13 November 2026 — round 1 (core app) and **round 2 (Android APK, responsive check on 9 screen sizes, contact number, customer details, daily/weekly/monthly/yearly reports)** |
+| **Date** | 13 Nov 2026 — round 1 (core app), round 2 (Android APK, 9 screen sizes, contact number, customer details, period reports); **16 Nov 2026 — round 3 (live deployment on Supabase + Cloudflare, https://khan-g.pages.dev)** |
 | **Version / commit** | branch `devbench/khan-g-wholesale-ordering-app`. Round 1 tested at `97ff9cd`; round 2 is in the commit that adds this version of the report (see `git log`). |
 | **Tester** | Claude (AI coding agent) in a DevBench workspace — automated tests plus screenshot review. No human tester, no physical phones. |
 | **Environment** | Linux container · Node.js 20.19.2 · PostgreSQL 17.2 (embedded, fresh database per test file, Supabase-compatible roles/`auth.uid()` layer) · Chromium 156 headless (9 viewports from 320 × 568 to 1920 × 1080, incl. phone landscape and tablets, with touch/mobile emulation) · Android SDK 34, build-tools 34.0.0, JDK 21 for the APK |
@@ -12,15 +12,18 @@
 
 | Suite | Tests | Passed | Failed |
 |---|---:|---:|---:|
-| Unit (`tests/unit`) — phone numbers, WhatsApp message, cart maths, time zones/ISO weeks, status model, translations, CSV, env, report comparison ranges | 45 | 45 | 0 |
+| Unit (`tests/unit`) — phone numbers, WhatsApp message, cart maths, time zones/ISO weeks, status model, translations, CSV, env, report comparison ranges, hosted database URLs | 49 | 49 | 0 |
 | Integration (`tests/integration`) — real API + real PostgreSQL: auth, RLS isolation, products, orders, stock, invoices/PDF, ledger, reports (incl. daily/weekly/monthly/yearly), reminders, customer details, contact number | 137 | 137 | 0 |
 | Browser end-to-end (`tests/e2e/run-e2e.ts`) — real Chromium against the built PWA and server with demo data; includes **198 page × screen-size checks** | 33 | 33 | 0 |
 | Android APK build checks (signature, package, permissions, HTTPS-only setting) | 6 | 6 | 0 |
-| **Total** | **221** | **221** | **0** |
+| Live deployment checks (round 3, table below) | 7 | 7 | 0 (1 not testable locally) |
+| **Total (final code, local)** | **225** | **225** | **0** |
 
-All 221 checks pass on the final code. Getting there took fixes: across both rounds the tests found **11 defects** (one critical security bug) and all 11 were fixed and re-tested (see *Bugs found and fixed*). Screenshots from the browser run are in [`docs/screenshots/`](docs/screenshots). A narrated 3½-minute video of the main flow was recorded against a local server.
+The browser suite also ran against the **live site**: 30/33 in the last full live run, and the 3 failures were one real bug that is now fixed and re-checked on the live site (round 3).
 
-**Not tested:** the APK on a real phone or emulator, iPhones/iPads, Windows Edge, real WhatsApp sending, a hosted Supabase project, and Cloudflare. *Known limitations* has the full list.
+All 225 local checks pass on the final code (16 Nov). Getting there took fixes: across three rounds the tests found **17 defects** (one critical security bug, two high-impact speed problems on the live site) and all 17 were fixed and re-tested (see *Bugs found and fixed*). Screenshots from the browser run are in [`docs/screenshots/`](docs/screenshots). A narrated 3½-minute video of the main flow was recorded against a local server.
+
+**Not tested:** ordering inside the APK on a real phone (the APK was installed and opened on a team member's phone), iPhones/iPads, Windows Edge, and real WhatsApp sending. The app is **live** on Supabase + Cloudflare (round 3). *Known limitations* has the full list.
 
 ---
 
@@ -221,6 +224,21 @@ Tested directly in PostgreSQL as the `authenticated` role with the user id in `r
 
 ---
 
+### Round 3 — live deployment (16 Nov 2026): https://khan-g.pages.dev
+
+Setup: screens on **Cloudflare Pages** (project `khan-g`), backend as a **Supabase Edge Function** (`api`, Deno) next to **Supabase Postgres** (region `ap-northeast-1`), reminders by **pg_cron**. No card used. Same API code as the Node version (`server/app.ts`), started by `server/edge.ts`.
+
+| # | Check | Expected | Actual | Result |
+|---|---|---|---|---|
+| L1 | Backend bundle runs under Deno (Supabase's runtime) on a fresh database | Tables created, API answers | As expected (after adding Node-global shims: Buffer, process, setImmediate) | Pass |
+| L2 | Deploy script: Pages project, secrets, function, pg_cron, screens | All steps succeed | `scripts/deploy-supabase-cloudflare.sh` ran end to end 3× | Pass |
+| L3 | Live site: screens, `/api` forwarding, sign-in cookie | Same-origin API, cookie works | As expected | Pass |
+| L4 | **Full browser suite against the live site** (demo data loaded, then wiped) | 33/33 | **30/33** in the last full live run. The 3 failures (E17, E18, E20) were one real bug (#17 below, a race that needs real network delay). After the fix, that flow (review → confirm while reloading → invoice → PDF) was re-run on the live site and passed. The full 33-step live run was not repeated after the fix | Pass after fix (targeted re-check) |
+| L5 | Speed on the live site | Usable from a phone | Function time 3–10 ms; ~0.3–0.6 s per request from the test box (Europe → Tokyo); cold start of a new function instance ≈ 0.15 s app start plus Supabase boot time | Pass |
+| L6 | Weekly reminder scheduler | pg_cron job active and calling the function | Job `khan-g-reminders` active every 10 min; first call (during the data load) timed out at pg_net's 5 s default → raised to 60 s (#15) | Pass after fix |
+| L7 | Go-live | Demo data removed; only the owner account | 1 user (owner, active), 0 products/shops/orders; WhatsApp number set | Pass |
+| L8 | Local emulation of Cloudflare (`wrangler pages dev`) | Runs the suite locally | **Not usable**: the emulator (workerd) hung at 100 % CPU in the DevBench box, so the real Cloudflare was used instead | Not tested locally |
+
 ## Bugs found and fixed
 
 | # | Severity | Found by | Problem | Fix |
@@ -235,6 +253,12 @@ Tested directly in PostgreSQL as the `authenticated` role with the user id in `r
 | 8 | Medium | E32 (new screen-size test) | On tablets in landscape (1024 px), Products, Reports and the order review page scrolled sideways: wide tables widened the content column next to the sidebar. | Content column may shrink (`minmax(0, 1fr)`); tables scroll inside their own box. |
 | 9 | Low | E32 (strict check) | On 320–360 px phones, admin order rows were up to 55 px too wide (badges did not wrap). | Cells in stacked (phone) tables wrap. |
 | 10 | Low (test tool) | Screenshot review | The first overflow check could miss problems under phone emulation (the reported width grew with the content). | The check now measures against the real screen width and also flags clipped elements. |
+| 12 | Medium | Live deploy | Loading demo data inside the Edge Function was cut off by the free plan's 150 s limit (154/192 products, no shops). | Demo data is loaded by `scripts/reset-data.ts --demo` instead; never by the function. |
+| 13 | **High** | Live test (speed) | Requests took 1.5–12 s: Supabase ran the function near the visitor (Europe) while the database is in Tokyo, so every query crossed continents. | The Pages proxy pins the function to the database region (`x-region`); ~0.3 s per request. |
+| 14 | **High** | Live test | New function instances took up to 19 s on first request and some returned 503, because every instance re-ran the migration check. | Quick version check first (≈ 0.15 s start); bundle minified (1.3 → 0.7 MB). |
+| 15 | Medium | Live scheduler check | pg_cron → function call timed out after pg_net's default 5 s. | `timeout_milliseconds := 60000`. |
+| 16 | Medium | Live test (E14/E15) | A language/theme change was lost if the page was reloaded before the save reached the server (slow connections). | The change is kept on the device until the server confirms it. |
+| 17 | Medium | Live test (E17) | Owner picks "Confirmed" while the order reloads after "Save availability" → the reload cleared the choice and the Apply button vanished. | The choice is kept unless it is no longer a valid next status; cleared after it is applied. |
 | 11 | Low | Integration test | Monthly comparison used "same number of days" (e.g. 2–31 March) instead of the previous calendar month. | Calendar-aware previous period for whole months/years. |
 
 ## Open issues
@@ -272,4 +296,4 @@ None of the defects found are open. Limitations by design or scope are below.
 
 ## Release-readiness statement
 
-On the tested environment, all 221 checks pass: 45 unit, 137 API/database, 33 browser tests (including 198 page × screen-size checks) and 6 APK build checks. Every defect found during testing was fixed, including one critical role-escalation bug. The Android APK is built and signed but has **not been run on a device**. The code is ready for a **pilot** deployment with a few shops once the manual device checks above pass. It has not been deployed, not run on real phones, and real WhatsApp delivery has not been confirmed, so this report does not claim production readiness. These results do not rule out future bugs.
+On the final code, all 225 local checks pass: 49 unit, 137 API/database, 33 browser tests (including 198 page × screen-size checks) and 6 APK build checks. The app is live at https://khan-g.pages.dev and passed the browser suite there apart from one race condition, which was fixed and re-checked on the live site. Every defect found during testing was fixed, including one critical role-escalation bug. The Android APK is built and signed but has **not been run on a device**. The code is ready for a **pilot** deployment with a few shops once the manual device checks above pass. It has not been deployed, not run on real phones, and real WhatsApp delivery has not been confirmed, so this report does not claim production readiness. These results do not rule out future bugs.

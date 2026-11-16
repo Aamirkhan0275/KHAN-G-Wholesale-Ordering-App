@@ -18,7 +18,7 @@ export function configureAlerts(url?: string, token?: string) {
 export function log(level: Level, event: string, fields: Record<string, unknown> = {}) {
   const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...fields });
   if (level === 'error') console.error(line);
-  else if (process.env.LOG_QUIET !== '1') console.log(line);
+  else if ((globalThis as any).process?.env?.LOG_QUIET !== '1') console.log(line);
 }
 
 export async function alert(key: string, text: string, level: Level = 'error'): Promise<boolean> {

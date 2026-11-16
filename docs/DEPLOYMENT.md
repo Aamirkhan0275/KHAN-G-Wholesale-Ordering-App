@@ -12,6 +12,31 @@ Phone / laptop browser ──HTTPS──▶  App server (Hono: API + PWA files) 
 
 The browser only talks to the app server. The database connection string and session secret stay on the server.
 
+## Option 0 — live setup (Nov 2026): Supabase Edge Function + Cloudflare Pages, no card
+
+This is how **https://khan-g.pages.dev** runs:
+
+| Part | Where | Code |
+|---|---|---|
+| Database | Supabase Postgres (project `pzzwgoumpddltdlcvdna`, region `ap-northeast-1`) | `supabase/migrations/` (applied by the function on first request) |
+| Backend | Supabase Edge Function `api` (Deno) | `server/edge.ts` → bundled by `scripts/build-edge.ts` into `supabase/functions/api/` |
+| Reminders | Supabase `pg_cron` every 10 min → `POST /api/cron/reminders` | created by the deploy script |
+| Screens | Cloudflare Pages project `khan-g` | `dist/` + `cloudflare/functions/api/[[path]].ts` (forwards `/api/*`) |
+
+Deploy or update (needs the workspace secrets SUPABASE_ACCESS_TOKEN, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID):
+
+```bash
+devbench secrets run --only SUPABASE_ACCESS_TOKEN,CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID -- \
+  env SUPABASE_PROJECT_REF=pzzwgoumpddltdlcvdna bash scripts/deploy-supabase-cloudflare.sh
+```
+
+Things learned the hard way:
+- **Pin the function to the database region.** Supabase runs Edge Functions near the caller unless the `x-region` header says otherwise; with the DB in Tokyo, unpinned requests took ~1.5 s, pinned ~0.3 s. The Pages proxy sends `x-region: $API_REGION` (set by the deploy script from the project's region).
+- **pg_net times out after 5 s by default**; the reminder job uses `timeout_milliseconds := 60000`.
+- **Free Edge Functions stop after 150 s**, so demo data cannot be loaded by the function. Use `CONFIRM_RESET=yes DATABASE_URL=<session pooler URL> npx tsx scripts/reset-data.ts [--demo]` (this also wipes all data; that's how the test data is cleaned before real use).
+- Supabase serves no HTML from `*.supabase.co`, which is why the screens live on Cloudflare Pages. `wrangler pages dev` (local emulator) hung at 100% CPU in the DevBench box, so the proxy was verified on the real Cloudflare instead.
+- The same API code still runs on Node (`server/node.ts`, Docker, Render); nothing is Supabase-only.
+
 ## Option A — tested path: Node server (Docker) + Supabase
 
 This is exactly what the automated tests and the DevBench preview run.

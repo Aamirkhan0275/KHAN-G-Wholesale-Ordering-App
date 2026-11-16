@@ -16,7 +16,10 @@ import { startEmbeddedPostgres } from '../../scripts/dev-db';
 import { DEMO_ADMIN, DEMO_SHOPS } from '../../scripts/seed-demo-lib';
 
 const PORT = 8799;
-const BASE = `http://127.0.0.1:${PORT}`;
+// E2E_BASE=http://host:port runs against an already running deployment (e.g. Cloudflare Pages
+// dev + Supabase Edge Function under Deno) that was started on a FRESH database with SEED_DEMO=true.
+const EXTERNAL = process.env.E2E_BASE;
+const BASE = EXTERNAL ?? `http://127.0.0.1:${PORT}`;
 const SHOTS = join(process.cwd(), 'docs', 'screenshots');
 const results: { id: string; name: string; ok: boolean; ms: number; detail?: string }[] = [];
 mkdirSync(SHOTS, { recursive: true });
@@ -51,6 +54,11 @@ const shopA = DEMO_SHOPS[0]; // Madina General Store (ur)
 const shopC = DEMO_SHOPS[2]; // City Mart (en)
 
 async function main() {
+  if (EXTERNAL) {
+    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium' });
+    try { await run(browser); } finally { await browser.close(); }
+    return;
+  }
   const dir = join(tmpdir(), `kg-e2e-${process.pid}`);
   rmSync(dir, { recursive: true, force: true });
   const { pg, url } = await startEmbeddedPostgres({ dir, port: 54390, fresh: true });
@@ -280,10 +288,10 @@ async function run(browser: Browser) {
     const req = Number(await firstQty.inputValue());
     if (req > 1) await firstQty.fill(String(req - 1));
     await a.locator('[data-testid=review-line] input:not([type=number])').first().fill('Only part available today');
-    await a.click('[data-testid=save-review]');
-    await a.waitForSelector('text=Saved');
+    await Promise.all([a.waitForResponse((r) => r.url().includes('/review') && r.request().method() === 'POST'), a.click('[data-testid=save-review]')]);
+    await a.waitForSelector('[data-testid=to-confirmed]');
     await a.click('[data-testid=to-confirmed]');
-    await a.click('[data-testid=apply-status]');
+    await Promise.all([a.waitForResponse((r) => r.url().includes('/status') && r.request().method() === 'POST'), a.click('[data-testid=apply-status]')]);
     await a.waitForSelector('text=Quantities are locked after confirmation');
     await shot(a, 'e17-admin-order-confirmed', true);
   });
@@ -419,18 +427,19 @@ async function run(browser: Browser) {
     await a.goto(`${BASE}/admin/reports`);
     await a.waitForSelector('[data-testid=period-totals]');
     const counts: string[] = [];
-    for (const [preset, period] of [['thisMonth', 'day'], ['last12', 'month'], ['last5y', 'year']] as const) {
-      await a.click(`[data-testid=preset-${preset}]`);
+    const periodResponse = () => a.waitForResponse((r) => r.url().includes('/reports/sales-by-period') && r.status() === 200);
+    // Every click below changes the range, so each one triggers a new report request.
+    for (const [preset, period] of [['last12', 'month'], ['last5y', 'year'], ['thisMonth', 'day']] as const) {
+      await Promise.all([periodResponse(), a.click(`[data-testid=preset-${preset}]`)]);
       await a.waitForFunction((p) => document.querySelector(`[data-testid=period-${p}]`)?.getAttribute('aria-pressed') === 'true', period);
-      await a.waitForTimeout(400);
+      await a.waitForTimeout(300);
       counts.push(`${period}:${await a.locator('[data-testid=period-chart] .bar').count()}`);
     }
-    await a.click('[data-testid=preset-thisMonth]');
-    await a.click('[data-testid=period-week]');
-    await a.waitForTimeout(500);
+    await Promise.all([periodResponse(), a.click('[data-testid=period-week]')]);
+    await a.waitForTimeout(300);
     counts.push(`week:${await a.locator('[data-testid=period-chart] .bar').count()}`);
-    await a.click('[data-testid=preset-last12]');
-    await a.waitForTimeout(500);
+    await Promise.all([periodResponse(), a.click('[data-testid=preset-last12]')]);
+    await a.waitForTimeout(300);
     await shot(a, 'e25-admin-reports-monthly', true);
     const href = await a.locator('[data-testid=export-csv]').getAttribute('href');
     const csv = await a.evaluate(async (h) => { const r = await fetch(h!); return [r.status, r.headers.get('content-type'), (await r.text()).slice(0, 80)]; }, href);
@@ -447,8 +456,7 @@ async function run(browser: Browser) {
     await a.goto(`${BASE}/admin/settings`);
     await a.fill('[data-testid=set-whatsapp]', '0312 9876543');
     await a.fill('[data-testid=set-phone]', '091 2345678');
-    await a.click('[data-testid=save-settings]');
-    await a.waitForSelector('text=Saved');
+    await Promise.all([a.waitForResponse((r) => r.url().includes('/admin/settings') && r.request().method() === 'PATCH'), a.click('[data-testid=save-settings]')]);
     await shot(a, 'e30-admin-settings-contact');
     const c = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ur-PK', serviceWorkers: 'block' });
     const s = await c.newPage();
@@ -480,11 +488,11 @@ async function run(browser: Browser) {
     for (const [k, v] of [['city', 'Peshawar'], ['area', 'Qissa Khwani'], ['whatsapp_phone', '0300 1110001'], ['alternate_phone', '0333 1234567'], ['email', 'madina@example.pk'], ['cnic', '1730112345671'], ['shop_type', 'Karyana']]) {
       await a.fill(`.modal input[name=${k}]`, v);
     }
-    await a.click('[data-testid=edit-save]');
+    await Promise.all([a.waitForResponse((r) => r.url().includes('/admin/shops/') && r.request().method() === 'PATCH'), a.click('[data-testid=edit-save]')]);
     await a.waitForSelector('[data-testid=customer-details] >> text=17301-1234567-1');
     await a.fill('[data-testid=admin-notes] textarea', 'Private: pays on Fridays');
     await a.fill('[data-testid=admin-notes] input[name=credit_limit]', '1000');
-    await a.click('[data-testid=admin-notes-save]');
+    await Promise.all([a.waitForResponse((r) => r.url().includes('/admin-details')), a.click('[data-testid=admin-notes-save]')]);
     await a.waitForSelector('[data-testid=over-limit]');
     await shot(a, 'e31-admin-customer-details', true);
     const csv = await a.evaluate(async () => (await (await fetch('/api/admin/shops?format=csv')).text()));
@@ -624,6 +632,6 @@ async function run(browser: Browser) {
 
 await main();
 const passed = results.filter((r) => r.ok).length;
-writeFileSync('test-results/e2e-results.json', JSON.stringify({ when: new Date().toISOString(), browser: 'Chromium (headless)', passed, failed: results.length - passed, results }, null, 2));
+writeFileSync(process.env.E2E_RESULTS ?? 'test-results/e2e-results.json', JSON.stringify({ when: new Date().toISOString(), target: EXTERNAL ?? 'node server', browser: 'Chromium (headless)', passed, failed: results.length - passed, results }, null, 2));
 console.log(`\nE2E: ${passed}/${results.length} passed`);
 process.exit(passed === results.length ? 0 : 1);
