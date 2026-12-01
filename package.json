@@ -9,6 +9,7 @@
     "db:start": "tsx scripts/dev-db.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed-demo": "tsx scripts/seed-demo.ts",
+    "products:import": "tsx scripts/import-products.ts",
     "build": "vite build",
     "start": "NODE_ENV=production tsx server/node.ts",
     "typecheck": "tsc --noEmit",
